@@ -1,7 +1,9 @@
 # redrawsoftware
 
 The redraw program: it draws an uploaded picture again as a fresh JPEG,
-each picture in a process of its own.
+each picture in a process of its own. It also draws the kept pictures
+of a photo from the photo's own file: a keeper's three, and the two or
+three of a photo in an anoTool.
 
 It is the first half of the masterpod's picture check. With the check
 switched on, the masterpod does not store the bytes of a picture that
@@ -39,12 +41,23 @@ What it does with a picture:
   upright. It is written at quality 85, with colour at half the sharpness
   of light (4:2:0), not progressive.
 - A picture's process is ended after three seconds.
+- A photo's file, on the second route, is drawn in a process of its own
+  too, once: the file's pixels are decoded one time, and each asked
+  picture is written from the same pixels, the longer side at the asked
+  number or less, never larger than the photo. Such a file may have 20 MB,
+  16,383 pixels a side and 67 megapixels. It is refused when it is broken:
+  cut off, or not to be turned into a picture. A file with a small mistake
+  in it, as some phone cameras write, is drawn, where the first route
+  refuses every file in which the decoder notices anything wrong. A JPEG
+  or a WebP whose picture data is damaged in the middle is drawn too, with
+  the damage in its pictures: the decoder only warns at it. Its
+  process is ended after fifteen seconds.
 - Two pictures are drawn at the same moment and eight more may be inside.
   A further one is told `busy` before its body is read, so the program
   never holds more than ten pictures.
 - Before it listens, the program draws one picture of its own, a white
-  dot. When that fails it ends, so a server whose library is missing
-  never answers a picture.
+  dot, once through each of its two kinds of process. When either fails
+  it ends, so a server whose library is missing never answers a picture.
 
 What the sandbox does not do. It keeps a decoder that a picture has
 broken away from the masterpod and from the AI server. It does not make
@@ -55,7 +68,7 @@ what it can read for itself. What is stored is still exactly what the
 model judged.
 
 It is written with Node's own `http` and has one package, `sharp`
-0.35.5. It has one route for pictures and one that says the program
+0.35.5. It has two routes for pictures and one that says the program
 runs, and the fewer packages a sandbox has, the less there is to keep up
 to date.
 
@@ -65,6 +78,7 @@ to date.
 | --- | --- |
 | `src/server.js` | the HTTP server, the queue, one child process a picture |
 | `src/redraw-one.js` | the child: one picture in, one JPEG out, then it ends |
+| `src/redraw-sizes-one.js` | the child of the second route: one photo's file in, one JPEG for each asked side out, then it ends |
 | `src/settings.js` | the settings, each with a default |
 | `network/redraw.env` | the settings on `redraw1`, committed, nothing secret |
 | `deploy/redraw.service` | the unit |
@@ -78,6 +92,7 @@ to date.
 | Route | Who may call it | What it does |
 | --- | --- | --- |
 | `POST /redraw` | whoever reaches the port: on `redraw1` the masterpod's three servers alone | Draws one picture again, in a process of its own, and answers the fresh JPEG. |
+| `POST /redraw-sizes` | the same | Draws the kept pictures of one photo from the photo's file, in a process of its own, and answers one fresh JPEG for each asked side. |
 | `GET /health` | the same | Says that the program runs. |
 
 The bodies and the answers:
@@ -93,17 +108,36 @@ POST /redraw      body { "contentType": "<image/jpeg, image/png or image/webp>",
 413 { "error": "too large" }
 404 { "error": "not found" }
 
+POST /redraw-sizes?sides=320,720,4096
+                  body: the photo's file as it is, as bytes
+                  Content-Type: image/jpeg, image/png or image/webp
+
+200 Content-Type: multipart/form-data; boundary=redraw-<32 hex characters>
+    one part for each asked side, the smallest first:
+      Content-Disposition: form-data; name="<the side>"; filename="<the side>.jpg"
+      Content-Type: image/jpeg
+      <the fresh JPEG, as bytes>
+422, 503, 500, 400, 413 and 404 as above
+
 GET /health       200 { "status": "ok" }
 ```
+
+`sides` names one to three whole numbers, each from 1 to `MAX_SIDE`, the
+smallest first, with commas between them. Each picture has its longer
+side at that number or less and is never made larger than the photo, so
+a photo of 720 pixels asked at 320 and 720 comes back at 320 and at its
+own 720. The answer has the format of a form upload, so that the
+pictures travel as bytes in this direction too; the masterpod reads it
+with Node's own `Response`.
 
 | Answer | When |
 | --- | --- |
 | `200` | the picture was drawn again |
-| `422 not a picture` | the picture's own process said that the bytes are no picture it takes: not a file of the named type, damaged in any way, or more than `MAX_SIDE` pixels a side |
+| `422 not a picture` | the picture's own process said that the bytes are no picture it takes: not a file of the named type, damaged in any way, or more than `MAX_SIDE` pixels a side. On `/redraw-sizes`: not a file of the named type, broken, more than `MAX_PHOTO_SIDE` pixels a side, or more than `MAX_PHOTO_PIXELS` pixels in all |
 | `503 busy` | as many pictures are inside as may be, `WORKERS` and `WAITING` together. Answered before the body is read; the connection is then closed |
-| `500 failed` | the picture's process ran longer than `REDRAW_MS`, did not start, wrote too much, or ended in a way of its own |
-| `400 bad request` | the body is no JSON, `contentType` is none of the three, or `image` is not base64 of 1 to `MAX_IMAGE_BYTES` bytes |
-| `413 too large` | the body is longer than the largest picture's base64 can be. Answered without reading the rest; the connection is then closed |
+| `500 failed` | the picture's process ran longer than `REDRAW_MS`, or than `PHOTO_MS` on `/redraw-sizes`, did not start, wrote too much, or ended in a way of its own; on `/redraw-sizes` also when it answered in a form of its own: its first line did not name one picture for each side, or the lengths did not add up to the bytes |
+| `400 bad request` | the body is no JSON, `contentType` is none of the three, or `image` is not base64 of 1 to `MAX_IMAGE_BYTES` bytes. On `/redraw-sizes`: `sides` is not as told above, `Content-Type` is none of the three, or the body is empty |
+| `413 too large` | the body is longer than the largest picture's base64 can be, or on `/redraw-sizes` longer than `MAX_PHOTO_BYTES`. Answered without reading the rest; the connection is then closed |
 | `404 not found` | any other method or path |
 
 Only a `422` says for certain that the picture itself is at fault.
@@ -111,7 +145,8 @@ Only a `422` says for certain that the picture itself is at fault.
 The program has no login and no TLS. On the server it listens on the
 private network's address alone, and the machine's firewall lets the
 port in from the masterpod's three servers only. The masterpod waits
-five seconds for an answer.
+five seconds for an answer of `/redraw` and twenty for one of
+`/redraw-sizes`.
 
 ## The settings
 
@@ -131,6 +166,10 @@ with `--env-file`. Nothing in it is secret.
 | `WORKERS` | `2` | `2` | how many pictures are drawn at the same moment, 1 to 64 |
 | `WAITING` | `8` | `8` | how many more may be inside: their body is being read, or they wait; 1 to 1000 |
 | `REDRAW_MS` | `3000` | `3000` | how long one picture's process may run, in milliseconds, 100 to 60000 |
+| `MAX_PHOTO_BYTES` | `20971520` | `20971520` | the largest photo's file that `/redraw-sizes` takes, in bytes, 1 to 104857600 |
+| `MAX_PHOTO_SIDE` | `16383` | `16383` | the most pixels a side of such a photo, 1 to 16383 |
+| `MAX_PHOTO_PIXELS` | `67108864` | `67108864` | the most pixels of such a photo in all, width times height, 1 to 268402689 |
+| `PHOTO_MS` | `15000` | `15000` | how long the process of one photo's file may run, in milliseconds, 100 to 60000 |
 
 A whole number is written in digits alone: no sign, no space, no zero in
 front.
@@ -155,7 +194,7 @@ After two lines of npm's own, the window prints the program's line, and
 the program then listens on this machine alone:
 
 ```text
-redrawsoftware listening on 127.0.0.1:8443; JPEG quality 85; at most 4096 pixels a side and 10485760 bytes; 2 at work, 8 waiting, 3000 ms each
+redrawsoftware listening on 127.0.0.1:8443; JPEG quality 85; at most 4096 pixels a side and 10485760 bytes; 2 at work, 8 waiting, 3000 ms each; a photo's file at most 20971520 bytes, 16383 pixels a side and 67108864 pixels, 15000 ms each
 ```
 
 `npm run dev` starts it the same way and starts it again at every change
@@ -196,7 +235,9 @@ prod1, prod2 and prod3, with the address 10.11.0.50. On the server:
 - One unit, `deploy/redraw.service`. It runs
   `node --env-file=network/redraw.env src/server.js` as the user
   `redraw` and starts it again five seconds after it ends. The program
-  may take two gigabytes of memory, none of the swap and 256 tasks. It
+  may take three gigabytes of the machine's 3.8 GB of memory, none of
+  the swap and 256 tasks; the unit's own comment says where the three
+  come from. It
   sees the system's folders as read-only. It may talk to 10.11.0.11,
   10.11.0.12 and 10.11.0.13 and to nothing else.
 - The program listens on 10.11.0.50, port 8443, plain HTTP. The firewall

@@ -32,4 +32,12 @@ export const settings = Object.freeze({
   workers: integer('WORKERS', 2, 1, 64),
   waiting: integer('WAITING', 8, 1, 1000),
   redrawMs: integer('REDRAW_MS', 3000, 100, 60_000),
+  // A photo's file, from which the kept pictures of the photo are drawn
+  // (POST /redraw-sizes): the largest file it takes, in bytes, in pixels a
+  // side and in pixels in all, and how long the process of one file may
+  // run, in milliseconds.
+  maxPhotoBytes: integer('MAX_PHOTO_BYTES', 20_971_520, 1, 104_857_600),
+  maxPhotoSide: integer('MAX_PHOTO_SIDE', 16_383, 1, 16_383),
+  maxPhotoPixels: integer('MAX_PHOTO_PIXELS', 67_108_864, 1, 268_402_689),
+  photoMs: integer('PHOTO_MS', 15_000, 100, 60_000),
 });

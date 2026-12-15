@@ -17,9 +17,17 @@ ExecStart=/usr/bin/node --env-file=network/redraw.env src/server.js
 # A program that ends is started again five seconds later.
 Restart=always
 RestartSec=5
-# The most it may take of the machine: two gigabytes of memory and none of
-# the swap, and 256 tasks. Each picture is a process of its own.
-MemoryMax=2G
+# The most it may take of the machine: three gigabytes of memory and none
+# of the swap, and 256 tasks. Each picture is a process of its own. The
+# machine has 3.8 GB. Where the three come from: with ten photo files of
+# 20 MB inside at the same moment, the program and its picture processes
+# held about 1.4 GB at the most for a camera's JPEGs of 67 megapixels,
+# and up to about 2.2 GB for the heaviest kind of file that was found,
+# lossless WebP files of 67 megapixels, which no phone's camera writes,
+# measured on the computer that the second route was tried on
+# (2026-12-14), not on this machine. Three leave room for a third more
+# than that, and 0.8 GB for the system. Until the second route it was 2G.
+MemoryMax=3G
 MemorySwapMax=0
 TasksMax=256
 # When the system ends one picture's process for taking too much memory,
