@@ -1,17 +1,18 @@
 # redrawsoftware
 
 The redraw program: it draws an uploaded picture again as a fresh JPEG,
-each picture in a process of its own.
+each picture in a process of its own. It also draws the kept pictures
+of a photo from the photo's own file: a keeper's three, and the two or
+three of a photo in an anoTool.
 
-It is the first half of the picture check for a public chat room's
-picture. With the check switched on, when the creator of a public room
-sets its picture, the masterpod does not store the bytes that came. It
-sends them to this program, which runs on a small server of its own,
-`redraw1`. The program
-opens the picture, draws it again and hands back a fresh JPEG. The
-masterpod then has that JPEG judged by a model on a second server, `ai1`
-(the repository `aiserversoftware`), and stores the redrawn JPEG only
-when the model passes it.
+It is the first half of the masterpod's picture check. With the check
+switched on, the masterpod does not store the bytes of a picture that
+came for a public chat room or for a post on a site. It sends them to
+this program, which runs on a small server of its own, `redraw1`. The
+program opens the picture, draws it again and hands back a fresh JPEG.
+The masterpod then has that JPEG judged by a model on a second server,
+`ai1` (the repository `aiserversoftware`), and keeps the redrawn JPEG
+only when the model passes it.
 
 Why it stands alone. Opening a picture that a stranger sent is the one
 risky step of that check: a decoder is a large program, and here it reads
@@ -40,12 +41,23 @@ What it does with a picture:
   upright. It is written at quality 85, with colour at half the sharpness
   of light (4:2:0), not progressive.
 - A picture's process is ended after three seconds.
+- A photo's file, on the second route, is drawn in a process of its own
+  too, once: the file's pixels are decoded one time, and each asked
+  picture is written from the same pixels, the longer side at the asked
+  number or less, never larger than the photo. Such a file may have 20 MB,
+  16,383 pixels a side and 67 megapixels. It is refused when it is broken:
+  cut off, or not to be turned into a picture. A file with a small mistake
+  in it, as some phone cameras write, is drawn, where the first route
+  refuses every file in which the decoder notices anything wrong. A JPEG
+  or a WebP whose picture data is damaged in the middle is drawn too, with
+  the damage in its pictures: the decoder only warns at it. Its
+  process is ended after fifteen seconds.
 - Two pictures are drawn at the same moment and eight more may be inside.
   A further one is told `busy` before its body is read, so the program
   never holds more than ten pictures.
 - Before it listens, the program draws one picture of its own, a white
-  dot. When that fails it ends, so a server whose library is missing
-  never answers a picture.
+  dot, once through each of its two kinds of process. When either fails
+  it ends, so a server whose library is missing never answers a picture.
 
 What the sandbox does not do. It keeps a decoder that a picture has
 broken away from the masterpod and from the AI server. It does not make
@@ -56,21 +68,9 @@ what it can read for itself. What is stored is still exactly what the
 model judged.
 
 It is written with Node's own `http` and has one package, `sharp`
-0.35.5. It has one route, and the fewer packages a sandbox has, the less
-there is to keep up to date.
-
-The plan it is built from is `forclaude/image-scanner-plan-1.md`, beside
-the repositories (FINAL, 2026-11-28); this repository is that plan's
-step 1. The record is `docs/schemas.md`: the route, the settings, the
-rules, the server's files, and the notes of the build.
-
-The program ran on the build's Mac, on 127.0.0.1, with 26 made files:
-good ones, odd ones and broken ones (`docs/schemas.md`, Notes). Nothing
-in this repository has run on `redraw1`, with systemd, with WireGuard or
-behind a firewall: the walk under "The server" is the first run of all
-of that. When this repository was first committed, the masterpod's part
-and the wallet's part of the plan were not built, and `redraw1` did not
-exist.
+0.35.5. It has two routes for pictures and one that says the program
+runs, and the fewer packages a sandbox has, the less there is to keep up
+to date.
 
 ## What is in it
 
@@ -78,15 +78,24 @@ exist.
 | --- | --- |
 | `src/server.js` | the HTTP server, the queue, one child process a picture |
 | `src/redraw-one.js` | the child: one picture in, one JPEG out, then it ends |
+| `src/redraw-sizes-one.js` | the child of the second route: one photo's file in, one JPEG for each asked side out, then it ends |
 | `src/settings.js` | the settings, each with a default |
 | `network/redraw.env` | the settings on `redraw1`, committed, nothing secret |
 | `deploy/redraw.service` | the unit |
 | `scripts/install-system-files.sh` | puts the unit in place and restarts the program |
 | `scripts/private-network.sh` | this machine's side of the private network |
 | `scripts/add-peer-on-a-database-server.sh` | prod1, prod2 and prod3's side of it |
-| `docs/schemas.md` | the record |
+| `docs/schemas.md` | an old paper, frozen: see the last part |
 
-## The route
+## The routes
+
+| Route | Who may call it | What it does |
+| --- | --- | --- |
+| `POST /redraw` | whoever reaches the port: on `redraw1` the masterpod's three servers alone | Draws one picture again, in a process of its own, and answers the fresh JPEG. |
+| `POST /redraw-sizes` | the same | Draws the kept pictures of one photo from the photo's file, in a process of its own, and answers one fresh JPEG for each asked side. |
+| `GET /health` | the same | Says that the program runs. |
+
+The bodies and the answers:
 
 ```text
 POST /redraw      body { "contentType": "<image/jpeg, image/png or image/webp>", "image": "<the picture, base64>" }
@@ -99,25 +108,45 @@ POST /redraw      body { "contentType": "<image/jpeg, image/png or image/webp>",
 413 { "error": "too large" }
 404 { "error": "not found" }
 
+POST /redraw-sizes?sides=320,720,4096
+                  body: the photo's file as it is, as bytes
+                  Content-Type: image/jpeg, image/png or image/webp
+
+200 Content-Type: multipart/form-data; boundary=redraw-<32 hex characters>
+    one part for each asked side, the smallest first:
+      Content-Disposition: form-data; name="<the side>"; filename="<the side>.jpg"
+      Content-Type: image/jpeg
+      <the fresh JPEG, as bytes>
+422, 503, 500, 400, 413 and 404 as above
+
 GET /health       200 { "status": "ok" }
 ```
+
+`sides` names one to three whole numbers, each from 1 to `MAX_SIDE`, the
+smallest first, with commas between them. Each picture has its longer
+side at that number or less and is never made larger than the photo, so
+a photo of 720 pixels asked at 320 and 720 comes back at 320 and at its
+own 720. The answer has the format of a form upload, so that the
+pictures travel as bytes in this direction too; the masterpod reads it
+with Node's own `Response`.
 
 | Answer | When |
 | --- | --- |
 | `200` | the picture was drawn again |
-| `422 not a picture` | the picture's own process said that the bytes are no picture it takes: not a file of the named type, damaged in any way, or more than `MAX_SIDE` pixels a side |
+| `422 not a picture` | the picture's own process said that the bytes are no picture it takes: not a file of the named type, damaged in any way, or more than `MAX_SIDE` pixels a side. On `/redraw-sizes`: not a file of the named type, broken, more than `MAX_PHOTO_SIDE` pixels a side, or more than `MAX_PHOTO_PIXELS` pixels in all |
 | `503 busy` | as many pictures are inside as may be, `WORKERS` and `WAITING` together. Answered before the body is read; the connection is then closed |
-| `500 failed` | the picture's process ran longer than `REDRAW_MS`, did not start, wrote too much, or ended in a way of its own |
-| `400 bad request` | the body is no JSON, `contentType` is none of the three, or `image` is not base64 of 1 to `MAX_IMAGE_BYTES` bytes |
-| `413 too large` | the body is longer than the largest picture's base64 can be. Answered without reading the rest; the connection is then closed |
+| `500 failed` | the picture's process ran longer than `REDRAW_MS`, or than `PHOTO_MS` on `/redraw-sizes`, did not start, wrote too much, or ended in a way of its own; on `/redraw-sizes` also when it answered in a form of its own: its first line did not name one picture for each side, or the lengths did not add up to the bytes |
+| `400 bad request` | the body is no JSON, `contentType` is none of the three, or `image` is not base64 of 1 to `MAX_IMAGE_BYTES` bytes. On `/redraw-sizes`: `sides` is not as told above, `Content-Type` is none of the three, or the body is empty |
+| `413 too large` | the body is longer than the largest picture's base64 can be, or on `/redraw-sizes` longer than `MAX_PHOTO_BYTES`. Answered without reading the rest; the connection is then closed |
 | `404 not found` | any other method or path |
 
 Only a `422` says for certain that the picture itself is at fault.
 
 The program has no login and no TLS. On the server it listens on the
 private network's address alone, and the machine's firewall lets the
-port in from the masterpod's three servers only. By the plan the
-masterpod waits five seconds for an answer.
+port in from the masterpod's three servers only. The masterpod waits
+five seconds for an answer of `/redraw` and twenty for one of
+`/redraw-sizes`.
 
 ## The settings
 
@@ -137,6 +166,10 @@ with `--env-file`. Nothing in it is secret.
 | `WORKERS` | `2` | `2` | how many pictures are drawn at the same moment, 1 to 64 |
 | `WAITING` | `8` | `8` | how many more may be inside: their body is being read, or they wait; 1 to 1000 |
 | `REDRAW_MS` | `3000` | `3000` | how long one picture's process may run, in milliseconds, 100 to 60000 |
+| `MAX_PHOTO_BYTES` | `20971520` | `20971520` | the largest photo's file that `/redraw-sizes` takes, in bytes, 1 to 104857600 |
+| `MAX_PHOTO_SIDE` | `16383` | `16383` | the most pixels a side of such a photo, 1 to 16383 |
+| `MAX_PHOTO_PIXELS` | `67108864` | `67108864` | the most pixels of such a photo in all, width times height, 1 to 268402689 |
+| `PHOTO_MS` | `15000` | `15000` | how long the process of one photo's file may run, in milliseconds, 100 to 60000 |
 
 A whole number is written in digits alone: no sign, no space, no zero in
 front.
@@ -161,7 +194,7 @@ After two lines of npm's own, the window prints the program's line, and
 the program then listens on this machine alone:
 
 ```text
-redrawsoftware listening on 127.0.0.1:8443; JPEG quality 85; at most 4096 pixels a side and 10485760 bytes; 2 at work, 8 waiting, 3000 ms each
+redrawsoftware listening on 127.0.0.1:8443; JPEG quality 85; at most 4096 pixels a side and 10485760 bytes; 2 at work, 8 waiting, 3000 ms each; a photo's file at most 20971520 bytes, 16383 pixels a side and 67108864 pixels, 15000 ms each
 ```
 
 `npm run dev` starts it the same way and starts it again at every change
@@ -188,13 +221,11 @@ answers `{"status":"ok"}`.
 
 ## The server
 
-The program is made for a server of its own at Hetzner, `redraw1`: a
-cloud server of the type CPX22 with Ubuntu 26.04, in Falkenstein, or in
-Nuremberg if the console does not offer the type in Falkenstein. It gets
-the base that `monitor1` got: logins by key alone, and a firewall. It
-joins the private WireGuard network `wg0` of the masterpod's three
-servers, prod1, prod2 and prod3, with the address 10.11.0.50. On the
-server:
+The program runs on a server of its own at Hetzner, `redraw1`: a cloud
+server of the type CPX22 with Ubuntu 26.04, in Falkenstein. It has the
+base that `monitor1` has: logins by key alone, and a firewall. It is on
+the private WireGuard network `wg0` of the masterpod's three servers,
+prod1, prod2 and prod3, with the address 10.11.0.50. On the server:
 
 - The code is the clone of this repository at
   `/opt/redraw/redrawsoftware`, owned by the system user `redraw`, whose
@@ -204,7 +235,9 @@ server:
 - One unit, `deploy/redraw.service`. It runs
   `node --env-file=network/redraw.env src/server.js` as the user
   `redraw` and starts it again five seconds after it ends. The program
-  may take two gigabytes of memory, none of the swap and 256 tasks. It
+  may take three gigabytes of the machine's 3.8 GB of memory, none of
+  the swap and 256 tasks; the unit's own comment says where the three
+  come from. It
   sees the system's folders as read-only. It may talk to 10.11.0.11,
   10.11.0.12 and 10.11.0.13 and to nothing else.
 - The program listens on 10.11.0.50, port 8443, plain HTTP. The firewall
@@ -222,11 +255,10 @@ server:
   log holds one line a picture, with no picture and nothing of who sent
   it.
 
-The set-up is twelve steps, from a new server to the look from prod1. It
-is the plan's appendix E.1, line for line. The user runs every line,
-from a Terminal window on the Mac that holds the SSH key, and reads what
-it prints before the next one. Nothing runs against a server from a
-chat. No line holds a dollar sign.
+The set-up is twelve steps, from a new server to the look from prod1.
+The user runs every line, from a Terminal window on the Mac that holds
+the SSH key, and reads what it prints before the next one. Nothing runs
+against a server from a chat. No line holds a dollar sign.
 
 Three kinds of mark stand in the lines, in capitals: `ADDRESS` is the
 new machine's public address and `KEY` its public key on the private
@@ -241,10 +273,8 @@ A line that is typed on prod1, prod2 or prod3 asks for that server's
 admin password. Paste back only when a step prints something else than
 its "Right".
 
-Not tried on a real machine: every line of this walk. The scripts that
-the lines call ran on a made-up machine on the build's Mac, with
-stand-ins for WireGuard and the firewall; every line passes `bash -n`
-and `dash -n`.
+Every line of this walk has run on the real machines once: it is how
+`redraw1` was set up.
 
 Before the first line: this repository is on GitHub's `main`, at
 `https://github.com/Anosphere/redrawsoftware.git`, and the server is
@@ -314,10 +344,10 @@ ssh -t prod2 'sudo patronictl -c /etc/patroni/patroni.yml list'
 9. The Mac's own window, three times: this line as it stands for prod1, then with
    `prod2` in the place of `prod1`, then with `prod3`. The first printed line is
    that server's public address, the second its public key: keep both for step 10.
-   Right after them: `/tmp/add-peer.sh: OK`, `peers before: 7, now: 8`, a line with
-   `KEY` and `10.11.0.50/32`, and `added: redraw1 as 10.11.0.50`. Seven is what
-   prod3 had on 2026-11-21; right is a second number that is one higher than the
-   first. A line that begins `STOP:` means nothing was changed: paste it.
+   Right after them: `/tmp/add-peer.sh: OK`, a line `peers before:` with two
+   numbers, the second one higher than the first, a line with `KEY` and
+   `10.11.0.50/32`, and `added: redraw1 as 10.11.0.50`. A line that begins
+   `STOP:` means nothing was changed: paste it.
 
 ```text
 ssh -G prod1 | grep -i '^hostname '; ssh -t prod1 'sudo wg show wg0 public-key; curl -fsSL -o /tmp/add-peer.sh https://raw.githubusercontent.com/Anosphere/redrawsoftware/main/scripts/add-peer-on-a-database-server.sh && echo "SHA256  /tmp/add-peer.sh" | sha256sum -c && sudo sh /tmp/add-peer.sh redraw1 10.11.0.50 ADDRESS KEY'
@@ -355,3 +385,12 @@ line that begins `redrawsoftware listening on 10.11.0.50:8443`.
 ```text
 runuser -l redraw -s /bin/bash -c 'cd /opt/redraw/redrawsoftware && git pull --ff-only && npm ci --ignore-scripts --no-audit --no-fund' && cd /opt/redraw/redrawsoftware && sh scripts/install-system-files.sh
 ```
+
+## Old papers
+
+`docs/schemas.md` was the record until December 2026: the route, the
+settings, the rules, the server's files, and the notes of the build. It
+is frozen: nothing is added to it, and where it and the code differ, the
+code is right. The plan that this repository was built from is
+`forclaude/image-scanner-plan-1.md`, beside the repositories: it tells
+why the picture check is built the way it is.
